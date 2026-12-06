@@ -1,0 +1,8 @@
+P actions make_etude
+P memory_limit 7000.0
+P time_limit 900000.0
+P version stable
+F comm Model_16_v500.0_COMB.comm D  1
+F libr Model_16_v500.0.med D  20
+F mess Model_16_v500.0_COMB.mess R  6
+F rmed Model_16_v500.0_COMB.rmed R  81
