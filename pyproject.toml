@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ifc2ca"
+dynamic = ["version"]
+authors = [
+  { name="Ioannis P. Christovasilis", email="ipc@aethereng.com" },
+]
+description = "Convert IFC structural analysis models to Code_Aster and read the results"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.LESSER"]
+keywords = ["IFC", "Code_Aster", "FEM", "Structural analysis"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "ifcopenshell>=0.9",
+    "numpy",
+    "jinja2",
+    "meshlane>=5.5",
+    "h5py",
+]
+
+[project.urls]
+Homepage = "https://github.com/Jesusbill/ifc2ca"
+Documentation = "https://docs.ifcopenshell.org/ifc2ca.html"
+Source = "https://github.com/IfcOpenShell/IfcOpenShell/tree/v0.9.0/src/ifc2ca"
+Issues = "https://github.com/IfcOpenShell/IfcOpenShell/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "ifc2ca.version" }
+
+[tool.setuptools.packages.find]
+include = ["ifc2ca"]
+
+[tool.setuptools.package-data]
+ifc2ca = ["templates/*/*"]

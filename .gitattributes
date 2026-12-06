@@ -1,0 +1,12 @@
+# The model and Code_Aster files in paper/ are kept byte for byte as Salome and ifc2ca wrote them.
+paper/** -text
+*.py text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.jinja text eol=lf
+# The synced copy keeps IfcOpenShell's bytes on every checkout, as tools/sync_from_ifcopenshell.py --check expects.
+ifc2ca/** -text
+SYNCED_FROM -text
+# So does tests/, which holds the tests and fixtures copied from IfcOpenShell (SYNCED_TESTS lists them).
+tests/** -text
+SYNCED_TESTS -text
