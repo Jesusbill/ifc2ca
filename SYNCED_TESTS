@@ -26,6 +26,7 @@ tests/test_placement.py
 tests/test_project.py
 tests/test_result_rows.py
 tests/test_results.py
+tests/test_rigid_arm_material.py
 tests/test_runner.py
 tests/test_self_weight.py
 tests/test_springs.py
