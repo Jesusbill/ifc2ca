@@ -5,6 +5,7 @@ tests/fixtures/portal_frame.ifc
 tests/fixtures/portal_frame_LC.comm
 tests/fixtures/portal_frame_results.ifc
 tests/fixtures/shells.py
+tests/test_boundary_condition.py
 tests/test_cli.py
 tests/test_codeaster.py
 tests/test_combination_rounding.py
@@ -31,6 +32,7 @@ tests/test_runner.py
 tests/test_self_weight.py
 tests/test_springs.py
 tests/test_templates.py
+tests/test_tie_occurrences.py
 tests/test_ties.py
 tests/test_ungrouped_actions.py
 tests/test_unsupported_loads.py

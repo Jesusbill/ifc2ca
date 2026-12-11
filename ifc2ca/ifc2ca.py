@@ -491,29 +491,32 @@ class Ifc2CA:
 
         if geometry_type == "Vertex":
             return {
-                "dx": condition.TranslationalStiffnessX.wrappedValue,
-                "dy": condition.TranslationalStiffnessY.wrappedValue,
-                "dz": condition.TranslationalStiffnessZ.wrappedValue,
-                "drx": condition.RotationalStiffnessX.wrappedValue,
-                "dry": condition.RotationalStiffnessY.wrappedValue,
-                "drz": condition.RotationalStiffnessZ.wrappedValue,
+                "dx": condition.TranslationalStiffnessX and condition.TranslationalStiffnessX.wrappedValue,
+                "dy": condition.TranslationalStiffnessY and condition.TranslationalStiffnessY.wrappedValue,
+                "dz": condition.TranslationalStiffnessZ and condition.TranslationalStiffnessZ.wrappedValue,
+                "drx": condition.RotationalStiffnessX and condition.RotationalStiffnessX.wrappedValue,
+                "dry": condition.RotationalStiffnessY and condition.RotationalStiffnessY.wrappedValue,
+                "drz": condition.RotationalStiffnessZ and condition.RotationalStiffnessZ.wrappedValue,
             }
 
         if geometry_type == "Edge":
             return {
-                "dx": condition.TranslationalStiffnessByLengthX.wrappedValue,
-                "dy": condition.TranslationalStiffnessByLengthY.wrappedValue,
-                "dz": condition.TranslationalStiffnessByLengthZ.wrappedValue,
-                "drx": condition.RotationalStiffnessByLengthX.wrappedValue,
-                "dry": condition.RotationalStiffnessByLengthY.wrappedValue,
-                "drz": condition.RotationalStiffnessByLengthZ.wrappedValue,
+                "dx": condition.TranslationalStiffnessByLengthX
+                and condition.TranslationalStiffnessByLengthX.wrappedValue,
+                "dy": condition.TranslationalStiffnessByLengthY
+                and condition.TranslationalStiffnessByLengthY.wrappedValue,
+                "dz": condition.TranslationalStiffnessByLengthZ
+                and condition.TranslationalStiffnessByLengthZ.wrappedValue,
+                "drx": condition.RotationalStiffnessByLengthX and condition.RotationalStiffnessByLengthX.wrappedValue,
+                "dry": condition.RotationalStiffnessByLengthY and condition.RotationalStiffnessByLengthY.wrappedValue,
+                "drz": condition.RotationalStiffnessByLengthZ and condition.RotationalStiffnessByLengthZ.wrappedValue,
             }
 
         if geometry_type == "Face":
             return {
-                "dx": condition.TranslationalStiffnessByAreaX.wrappedValue,
-                "dy": condition.TranslationalStiffnessByAreaY.wrappedValue,
-                "dz": condition.TranslationalStiffnessByAreaZ.wrappedValue,
+                "dx": condition.TranslationalStiffnessByAreaX and condition.TranslationalStiffnessByAreaX.wrappedValue,
+                "dy": condition.TranslationalStiffnessByAreaY and condition.TranslationalStiffnessByAreaY.wrappedValue,
+                "dz": condition.TranslationalStiffnessByAreaZ and condition.TranslationalStiffnessByAreaZ.wrappedValue,
             }
 
     def parse_member(self, member: ios.entity_instance):
@@ -599,8 +602,8 @@ class Ifc2CA:
 
     def parse_member_connections(self, member: dict, connections: list[dict]):
         ifc_member = self.file.by_id(member["id"])
-        connection_ids = [c["id"] for c in connections]
-        rels = [rel for rel in ifc_member.ConnectedBy if rel.RelatedStructuralConnection.id() in connection_ids]
+        by_id = {c["id"]: c for c in connections}
+        rels = [rel for rel in ifc_member.ConnectedBy if rel.RelatedStructuralConnection.id() in by_id]
 
         data = [dict() for _ in rels]
         for i, rel in enumerate(rels):
@@ -608,7 +611,7 @@ class Ifc2CA:
             data[i]["related_connection"] = self.get_ref_id(rel.RelatedStructuralConnection)
             data[i]["relating_member"] = self.get_ref_id(rel.RelatingStructuralMember)
 
-            connection = next((c for c in connections if c["id"] == rel.RelatedStructuralConnection.id()), None)
+            connection = by_id[rel.RelatedStructuralConnection.id()]
 
             if rel.ConditionCoordinateSystem is None:
                 data[i]["orientation"] = member["orientation"]

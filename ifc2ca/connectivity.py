@@ -26,11 +26,12 @@ along its own axes. Along a connection those ties form a star around each connec
 meet, at a corner shared by several joints or by two supports, the ties close a loop, and the last relation of
 the loop repeats what the others already impose. Code_Aster refuses a redundant relation.
 
-So at each point where connections end, the ties and restraints are taken as edges of a graph over the nodes at
-that point and the ground, and an edge is kept only when it joins two parts not yet joined, as a spanning tree
-does. Translations and rotations are separate graphs. A relation on all three axes of a kind is taken whole;
-a relation on fewer axes is taken axis by axis, against the whole relations and the others along the same
-axis. Relations along different axes that only together repeat a kept one are not detected.
+So at each point where connections end, the ties and restraints are taken row by row over the nodes at that
+point and the ground, each row a linear equation along its axis, and a row is kept only when the rows kept
+before it do not already imply it. Translations and rotations are taken apart, relations on all three axes of a
+kind before those on fewer. Where the axes of the relations on fewer axes are at right angles to each other, as
+the model's own are, the equations part by axis and a spanning tree of the ties along each axis keeps the same
+rows; that is quicker, and taken there.
 """
 
 from __future__ import annotations
@@ -56,6 +57,11 @@ def _dofs(name: str) -> tuple[str, str, str]:
 
 def _kind(name: str) -> str:
     return "T" if name in _KINDS["T"] else "R"
+
+
+# A row is implied by the rows kept before it when less than this fraction of it lies outside their span: two
+# ties along axes about 1e-4 radians apart are one.
+_DEPENDENT = 1e-4
 
 
 class _UnionFind:
@@ -298,8 +304,10 @@ def _end_points(conn: dict) -> list:
 def _cluster(points: list[tuple], tolerance: float) -> list[tuple]:
     """Distinct points among the given ones, in order of first appearance."""
     distinct = []
+    kept = np.empty((len(points), 3))
     for point in points:
-        if not any(np.linalg.norm(np.subtract(point, other)) <= tolerance for other in distinct):
+        if not (np.linalg.norm(kept[: len(distinct)] - point, axis=1) <= tolerance).any():
+            kept[len(distinct)] = point
             distinct.append(point)
     return distinct
 
@@ -325,8 +333,9 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     has a node there for plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
-    ends = [p for conn in data["connections"] for p in _end_points(conn)]
-    candidates = {ref_id: list(ends) for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
+    ends = np.array([p for conn in data["connections"] for p in _end_points(conn)], dtype=float).reshape(-1, 3)
+    # Each line's candidates are every connection's end points, then the points of the members it relates.
+    candidates = {ref_id: [] for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
     relating = {ref_id: [] for ref_id in candidates}
     for member in data["members"]:
         for rel in member["connections"]:
@@ -344,9 +353,8 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     split = {}
     for ref_id, points in candidates.items():
         conn = connections[ref_id]
-        inside = _cluster(
-            [tuple(p) for p in _points_inside_edge(np.array(points, dtype=float), conn, tolerance)], tolerance
-        )
+        points = np.vstack([ends, np.array(points, dtype=float).reshape(-1, 3)])
+        inside = _cluster([tuple(p) for p in _points_inside_edge(points, conn, tolerance)], tolerance)
         if inside:
             a, b = (np.array(p, dtype=float) for p in conn["geometry"])
             inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
@@ -378,15 +386,26 @@ def plan_ties(data: dict) -> list[dict]:
     out at a point lists that group in its row's "sans"; a vertex relation left out has its row's "keep" False.
     Requires the "liaisons" of each connection and relationship (scriptCodeAster.CommandFileConstructor)."""
     tolerance = model_tolerance(data)
-    points = _cluster([p for conn in data["connections"] for p in _end_points(conn)], tolerance)
+    connections = data["connections"]
+    end_points = [(i, p) for i, conn in enumerate(connections) for p in _end_points(conn)]
+    points = _cluster([p for _, p in end_points], tolerance)
+    # The tests of _inside_edge, for every point against every connection's end points and lines at once.
+    end_owner = np.array([i for i, _ in end_points], dtype=int)
+    ends = np.array([p for _, p in end_points], dtype=float).reshape(-1, 3)
+    edges = [i for i, conn in enumerate(connections) if conn["geometry_type"] == "Edge"]
+    a = np.array([connections[i]["geometry"][0] for i in edges], dtype=float).reshape(-1, 3)
+    ab = np.array([connections[i]["geometry"][1] for i in edges], dtype=float).reshape(-1, 3) - a
+    length = np.linalg.norm(ab, axis=1)
+    length_squared = np.einsum("ij,ij->i", ab, ab)
+    edge_owner = np.array(edges, dtype=int)
     used = []
     for point in points:
-        here = [
-            conn
-            for conn in data["connections"]
-            if any(np.linalg.norm(np.subtract(point, p)) <= tolerance for p in _end_points(conn))
-            or (conn["geometry_type"] == "Edge" and _inside_edge(point, conn, tolerance))
-        ]
+        t = np.einsum("ij,ij->i", point - a, ab) / length_squared
+        inside = (t * length > tolerance) & ((1 - t) * length > tolerance)
+        on_line = np.linalg.norm(a + t[:, None] * ab - point, axis=1) <= tolerance
+        at_end = np.linalg.norm(ends - point, axis=1) <= tolerance
+        indices = set(end_owner[at_end].tolist()) | set(edge_owner[inside & on_line].tolist())
+        here = [connections[i] for i in sorted(indices)]
 
         dropped = _redundant(_relation_edges(here))
         if dropped:
@@ -422,32 +441,75 @@ def _relation_edges(here: list[dict]) -> list[tuple]:
 
 
 def _redundant(edges: list[tuple]) -> list[tuple]:
-    """The rows that a spanning forest of the edges leaves out, kind by kind: (liaisons, row index, at a vertex)."""
+    """The rows that repeat earlier ones, kind by kind: (liaisons, row index, at a vertex).
+
+    Each row ties one kind of motion of node a to node b (or to the ground) along its axis, a linear equation in
+    their displacements. A row is left out when the rows kept before it already imply it: when it adds nothing to
+    the space they span. Relations on all three axes of the kind are taken first, then the others."""
     dropped = []
     for kind, names in _KINDS.items():
         kind_edges = [e for e in edges if _kind(e[2]["names"][e[3]]) == kind]
         # A relation is whole when its liaisons tie all three axes of the kind.
         whole = [e for e in kind_edges if set(names) <= set(e[2]["names"])]
         partial = [e for e in kind_edges if not set(names) <= set(e[2]["names"])]
+        axes = []
+        indices = [_axis_index(axes, e[2]["axes"][e[3]]) for e in partial]
+        if all(abs(float(np.dot(u, v))) <= _DEPENDENT for j, u in enumerate(axes) for v in axes[:j]):
+            dropped.extend(_redundant_by_axis(whole, partial, indices))
+        else:
+            dropped.extend(_redundant_by_rank(whole + partial))
+    return dropped
 
-        joined = _UnionFind()
-        pairs = {}
-        for a, b, liaisons, i, at_vertex in whole:
-            key = (id(liaisons), a, b)
-            if key not in pairs:
-                pairs[key] = joined.union(a, b)
-            if not pairs[key]:
-                dropped.append((liaisons, i, at_vertex))
 
-        by_axis, axes = {}, []
-        for a, b, liaisons, i, at_vertex in partial:
-            axis = _axis_index(axes, liaisons["axes"][i])
-            if axis not in by_axis:
-                by_axis[axis] = _UnionFind()
-                for edge in whole:
-                    by_axis[axis].union(edge[0], edge[1])
-            if not by_axis[axis].union(a, b):
-                dropped.append((liaisons, i, at_vertex))
+def _redundant_by_axis(whole: list[tuple], partial: list[tuple], indices: list[int]) -> list[tuple]:
+    """The rows left out where the partial rows' axes are at right angles to each other: the equations then part
+    by axis, and a spanning forest of the ties along each axis keeps the rows the rank would."""
+    dropped = []
+    joined, pairs = _UnionFind(), {}
+    for a, b, liaisons, i, at_vertex in whole:
+        key = (id(liaisons), a, b)
+        if key not in pairs:
+            pairs[key] = joined.union(a, b)
+        if not pairs[key]:
+            dropped.append((liaisons, i, at_vertex))
+    by_axis = {}
+    for (a, b, liaisons, i, at_vertex), axis in zip(partial, indices):
+        if axis not in by_axis:
+            by_axis[axis] = _UnionFind()
+            for edge in whole:
+                by_axis[axis].union(edge[0], edge[1])
+        if not by_axis[axis].union(a, b):
+            dropped.append((liaisons, i, at_vertex))
+    return dropped
+
+
+def _redundant_by_rank(edges: list[tuple]) -> list[tuple]:
+    """The rows left out, in order, each one the rows kept before it span."""
+    nodes = {}
+    for a, b, *_ in edges:
+        for node in (a, b):
+            if node != GROUND:
+                nodes.setdefault(node, len(nodes))
+    # An orthonormal basis of the rows kept so far, in its first `count` rows: no more than the columns.
+    basis = np.empty((3 * len(nodes), 3 * len(nodes)))
+    count = 0
+    dropped = []
+    for a, b, liaisons, i, at_vertex in edges:
+        axis = np.asarray(liaisons["axes"][i], dtype=float)
+        row = np.zeros(3 * len(nodes))
+        for node, sign in ((a, 1.0), (b, -1.0)):
+            if node != GROUND:
+                row[3 * nodes[node] : 3 * nodes[node] + 3] += sign * axis
+        norm = float(np.linalg.norm(row))
+        kept = basis[:count]
+        residual = row - kept.T @ (kept @ row)
+        residual -= kept.T @ (kept @ residual)
+        left = float(np.linalg.norm(residual))
+        if left <= _DEPENDENT * norm:
+            dropped.append((liaisons, i, at_vertex))
+        else:
+            basis[count] = residual / left
+            count += 1
     return dropped
 
 
@@ -464,17 +526,21 @@ def line_stretches(data: dict) -> list[dict]:
         (conn for conn in data["connections"] if conn["geometry_type"] == "Edge"), key=lambda conn: conn["ref_id"]
     )
     lines = []  # (a, unit direction, connections)
+    # Each line's point and direction, for testing a connection against every line found so far at once.
+    origins, directions = np.empty((len(edges), 3)), np.empty((len(edges), 3))
     for conn in edges:
         a, b = (np.array(p, dtype=float) for p in conn["geometry"])
         u = (b - a) / np.linalg.norm(b - a)
-        for line in lines:
-            la, lu, members = line
-            if abs(abs(float(np.dot(u, lu))) - 1.0) <= 1e-9 and all(
-                np.linalg.norm((p - la) - np.dot(p - la, lu) * lu) <= tolerance for p in (a, b)
-            ):
-                members.append(conn)
-                break
+        la, lu = origins[: len(lines)], directions[: len(lines)]
+        on_line = np.abs(np.abs(lu @ u) - 1.0) <= 1e-9
+        for p in (a, b):
+            offset = p - la
+            on_line &= np.linalg.norm(offset - np.einsum("ij,ij->i", offset, lu)[:, None] * lu, axis=1) <= tolerance
+        found = np.flatnonzero(on_line)
+        if len(found):
+            lines[found[0]][2].append(conn)
         else:
+            origins[len(lines)], directions[len(lines)] = a, u
             lines.append((a, u, [conn]))
     stretches = []
     for origin, u, members in lines:
